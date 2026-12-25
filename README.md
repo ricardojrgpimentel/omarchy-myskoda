@@ -9,9 +9,9 @@ bonnet. Where the vehicle supports it, the panel can also start and stop the
 climate control at a chosen temperature, active ventilation, and charging, and
 set the charge limit.
 
-<img src="preview.png" alt="MySkoda vehicle panel in Omarchy, with location and license plate hidden" width="390">
+<img src="preview.png" alt="MySkoda bar icon and vehicle panel in Omarchy, showing sample data" width="394">
 
-Preview edited to hide location and license plate.
+The preview shows sample data, not a real vehicle.
 
 The helper talks directly to the supported public API. It uses an API key
 created in the MyŠkoda app and does not imitate the mobile app login flow. Its

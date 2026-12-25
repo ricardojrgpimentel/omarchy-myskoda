@@ -7,9 +7,9 @@ Prepared for the [Omarchy publishing guide](https://plugins.omarchy.org/publish.
 - Review and commit the release files, then push them to `main`.
 - Make `ricardojrgpimentel/omarchy-myskoda` public. The marketplace cannot
   validate a private repository.
-- The root `preview.png` is the supplied screenshot edited to hide the entire
-  map, street address, and license plate. The original screenshot is not
-  included in the repository.
+- The root `preview.png` is a screenshot of the running panel using the sample
+  data in `tests/fixture.json`, with a current timestamp and a sample key
+  expiry date. It contains no real vehicle data.
 - Manual tests were confirmed complete by the maintainer on 2026-09-20.
 
 Local release checks:
