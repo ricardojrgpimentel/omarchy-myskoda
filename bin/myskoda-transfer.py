@@ -30,7 +30,7 @@ def bounded_file(path, limit):
     return data
 
 
-def download(url, limit, timeout, vehicle=False):
+def download(url, limit, timeout, vehicle=False, method=None, payload=""):
     """Drain separate curl pipes with hard cumulative limits, including chunked HTTP."""
     header_read, header_write = os.pipe()
     process = None
@@ -43,7 +43,10 @@ def download(url, limit, timeout, vehicle=False):
         if vehicle:
             command += ["--header", "@-", "--header", "Accept: application/json"]
         else:
-            command += ["--fail", "--user-agent", "omarchy-myskoda/0.2 (read-only desktop widget)"]
+            command += ["--fail", "--user-agent", "omarchy-myskoda/0.3 (desktop widget)"]
+        if method:
+            command += ["--request", method, "--data-raw", payload, "--header",
+                        "Content-Type: application/json" if payload else "Content-Type:"]
         command += ["--url", url]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    stdin=None if vehicle else subprocess.DEVNULL,
@@ -111,6 +114,20 @@ def vehicle(url, body_path, headers_path):
         body_path.unlink(missing_ok=True)
         headers_path.unlink(missing_ok=True)
         raise
+
+
+def command(method, url, payload, body_path, headers_path):
+    """Send one remote command. The status decides the outcome; the body is only detail."""
+    if method not in ("POST", "PUT"):
+        raise ValueError("unexpected command method")
+    body, headers, status = download(url, BODY_LIMIT, 45, vehicle=True, method=method, payload=payload)
+    try:
+        validate_json(body)
+    except (ValueError, RecursionError):
+        body = b""
+    Path(body_path).write_bytes(body)
+    Path(headers_path).write_bytes(headers)
+    print(status)
 
 
 def validate_png(data):
@@ -256,12 +273,14 @@ def tile(cache, template, z, x, y):
 
 def main():
     os.umask(0o077)
-    command, *args = sys.argv[1:]
-    if command == "vehicle":
+    name, *args = sys.argv[1:]
+    if name == "vehicle":
         vehicle(*args)
-    elif command == "tile":
+    elif name == "command":
+        command(*args)
+    elif name == "tile":
         tile(*args)
-    elif command == "json":
+    elif name == "json":
         validate_json(bounded_file(args[0], BODY_LIMIT))
     else:
         raise ValueError("unknown transfer command")

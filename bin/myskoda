@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Read-only client for the official MySkoda Public API.
+# Client for the official MySkoda Public API.
 API_BASE="${MYSKODA_API_BASE:-https://public.api.connect.skoda-auto.cz}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-myskoda"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-myskoda"
@@ -58,7 +58,7 @@ header_value() {
 request_vehicle() {
   local vin="$1" key="$2" body="$3" headers="$4"
   printf 'X-API-Key: %s\n' "$key" | python3 "$TRANSFER" vehicle \
-    "$API_BASE/api/v1/vehicles/$vin?include=info,status,fuelStatus,odometer,parkingPosition,charging" \
+    "$API_BASE/api/v1/vehicles/$vin?include=info,status,fuelStatus,odometer,parkingPosition,charging,airConditioning,auxiliaryHeating,activeVentilation,operations" \
     "$body" "$headers" 2>/dev/null
 }
 
@@ -81,7 +81,10 @@ normalise_vehicle() {
   reset=$(header_value RateLimit-Reset "$headers")
   jq -c --argjson at "$(now)" --arg requested_vin "$vin" --arg expires "$expires" \
     --arg remaining "$remaining" --arg limit "$limit" --arg reset "$reset" '
+    def known: if .=="UNKNOWN" or .=="UNSUPPORTED" or .=="" then null else . end;
+    def running: known as $state | $state!=null and (["OFF","COMPLETED"]|index($state)|not);
     .vehicle as $v | (.errors//[]) as $errors |
+    ($v.airConditioning//{}) as $ac | ($v.auxiliaryHeating//{}) as $heat | ($v.activeVentilation//{}) as $vent |
     ($v.status//{}) as $s | ($v.fuelStatus//{}) as $fs | ($v.charging//{}) as $c |
     ($v.parkingPosition//{}) as $p | ($v.odometer//{}) as $o |
     ([$fs.primaryEngineRange,$fs.secondaryEngineRange]
@@ -121,6 +124,21 @@ normalise_vehicle() {
      lock_known:((($s.overall.reliableLockStatus//"")=="LOCKED") or (($s.overall.reliableLockStatus//"")=="UNLOCKED") or (($s.overall.locked//"")=="YES") or (($s.overall.locked//"")=="NO")),
      doors:($s.overall.doors//null),windows:($s.overall.windows//null),lights:($s.overall.lights//null),
      trunk:($s.detail.trunk//null),bonnet:($s.detail.bonnet//null),open:$open,
+     sunroof:($s.detail.sunroof|known),
+     moving:($p.state=="IN_MOTION"),
+     electric_range_km:($electric.remainingRangeInKm//null),fuel_range_km:($fuel.remainingRangeInKm//null),
+     adblue_range_km:($fs.adBlueRange//null),
+     plug:($c.status.plugConnectionState//null),plug_lock:($c.status.plugLockState//null),
+     charge_type:(if $c.status.chargeType=="OFF" then null else $c.status.chargeType//null end),
+     charge_error:($c.status.chargingErrorReason//null),fully_charged_at:($c.status.fullyChargedAt//null),
+     climate_state:($ac.state|known),climate_on:($ac.state|running),
+     climate_target:($ac.targetTemperature.value//null),climate_unit:($ac.targetTemperature.unit//"CELSIUS"),
+     climate_ready_at:($ac.estimatedReachOfTargetTemperatureAt//null),
+     window_heating:([(if $ac.windowHeating.front=="ON" then "front" else empty end),
+       (if $ac.windowHeating.rear=="ON" then "rear" else empty end)]),
+     heating_state:($heat.state|known),heating_on:($heat.state|running),
+     ventilation_state:($vent.state|known),ventilation_on:($vent.state|running),
+     operations:[$v.operations[]?.name],
      odometer_km:($o.mileageInKm//null),partial_errors:[$errors[]?.type],
      api_key_expires_at:(if $expires=="" then null else $expires end),
      rate_limit_remaining:(try ($remaining|tonumber) catch null),
@@ -210,6 +228,58 @@ cmd_car() {
   fetch_vehicle "$vin" "$key"
 }
 
+# Send one remote command. Never retried: the vehicle may have acted on it.
+send_command() {
+  local method="$1" path="$2" payload="$3" vin key work status detail problem retry
+  if [ -s "$FIXTURE_FILE" ]; then jq -cn '{ok:true,simulated:true}'; return; fi
+  vin=$(configured_vin); key=$(api_key)
+  { [ -n "$vin" ] && [ -n "$key" ]; } \
+    || fail_json "not configured" "Enter the VIN and an API key created in the MySkoda app."
+  vin=$(printf '%s' "$vin" | tr '[:lower:]' '[:upper:]')
+  validate_vin "$vin"
+  work=$(mktemp -d "$CACHE_DIR/command.XXXXXX")
+  : > "$work/headers"; : > "$work/body"
+  if [ -n "${MYSKODA_COMMAND_LOG:-}" ]; then
+    printf '%s\n' "$method $path${payload:+ $payload}" >> "$MYSKODA_COMMAND_LOG"
+    status="${MYSKODA_API_STATUS:-202}"
+    if [ -n "${MYSKODA_API_FIXTURE:-}" ]; then cp "$MYSKODA_API_FIXTURE" "$work/body"; fi
+  elif ! status=$(printf 'X-API-Key: %s\n' "$key" | python3 "$TRANSFER" command "$method" \
+      "$API_BASE/api/v1/vehicles/$vin/$path" "$payload" "$work/body" "$work/headers" 2>/dev/null); then
+    rm -rf -- "$work"
+    fail_json "command not confirmed" "No answer from the MySkoda Public API. Refresh before trying again."
+  fi
+  problem=$(jq -r '.type//empty' "$work/body" 2>/dev/null || true)
+  detail=$(jq -r '.detail//empty' "$work/body" 2>/dev/null || true)
+  retry=$(header_value Retry-After "$work/headers")
+  rm -rf -- "$work"
+  case "$status:$problem" in
+    2??:*) jq -cn '{ok:true}';;
+    401:*) fail_json "API key expired" "Create or update the key in the MySkoda app.";;
+    403:*operation-not-authorized) fail_json "command refused" "The vehicle refused this command for your user.";;
+    403:*) fail_json "API key not authorized" "This API key may not send commands to the vehicle.";;
+    422:*operation-disabled) fail_json "command disabled" "This function is currently disabled for the vehicle.";;
+    422:*) fail_json "command not supported" "${detail:-The vehicle does not support this command.}";;
+    429:*vehicle-not-accepting-requests) fail_json "vehicle busy" "The vehicle is not accepting commands right now. Try again later.";;
+    429:*) fail_json "rate limit reached" "Too many requests${retry:+. Try again in $retry seconds}.";;
+    *) fail_json "command failed" "${detail:-HTTP $status}";;
+  esac
+}
+
+cmd_climate_start() {
+  local value="$1" unit="${2:-CELSIUS}" low=16 high=30
+  case "$unit" in CELSIUS) ;; FAHRENHEIT) low=60; high=86;; *) fail_json "invalid temperature unit";; esac
+  if ! [[ $value =~ ^[0-9]{2}(\.[05])?$ ]] || ! awk -v v="$value" -v l="$low" -v h="$high" 'BEGIN{exit !(v>=l && v<=h)}'; then
+    fail_json "invalid temperature" "Choose a temperature between $low and $high."
+  fi
+  send_command POST air-conditioning/start \
+    "$(jq -cn --argjson v "$value" --arg u "$unit" '{targetTemperature:{value:$v,unit:$u}}')"
+}
+
+cmd_charge_limit() {
+  case "$1" in 50|60|70|80|90|100) ;; *) fail_json "invalid charge limit" "Choose 50 to 100 percent in steps of 10.";; esac
+  send_command PUT charging/limit "{\"targetStateOfChargeInPercent\":$1}"
+}
+
 cmd_map() {
   local lat="$1" lon="$2" zoom="$3" width="$4" height="$5" plan car_x car_y tiles="[]"
   case "$lat$lon$zoom$width$height" in *[!0-9.\-]*) fail_json "map wants numbers";; esac
@@ -230,12 +300,18 @@ fetch_tile() {
 }
 
 usage() { cat <<'EOF'
-myskoda: read one Skoda through the official MySkoda Public API.
+myskoda: read and control one Skoda through the official MySkoda Public API.
 
   configure VIN               read an API key from stdin, save it and validate the VIN
   connect [VIN]               configure interactively in a terminal
   logout                      remove local credentials
   car                         fetch the widget snapshot
+  climate-start TEMP [CELSIUS|FAHRENHEIT]
+  climate-stop
+  ventilation-start | ventilation-stop
+  heating-stop                stop auxiliary heating (starting it needs an S-PIN)
+  charge-start | charge-stop
+  charge-limit PERCENT        50 to 100 in steps of 10
   map LAT LON ZOOM WIDTH HEIGHT
 
 Options: --vin VIN, --tile-url URL
@@ -244,4 +320,4 @@ Set MYSKODA_FIXTURE or create ~/.config/omarchy-myskoda/fixture.json for offline
 EOF
 }
 while [ $# -gt 0 ]; do case "$1" in --vin) VIN="${2:-}";shift 2;;--tile-url) TILE_URL="${2:-}";shift 2;;-h|--help)usage;exit 0;;*) command="$1";shift;break;;esac;done
-case "${command:-}" in configure)[ $# -eq 1 ]||fail_json "configure needs a VIN";cmd_configure "$1";;connect)[ $# -le 1 ]||fail_json "connect accepts at most one VIN";cmd_connect "${1:-}";;logout)[ $# -eq 0 ]||fail_json "logout takes no arguments";cmd_logout;;car)[ $# -eq 0 ]||fail_json "car takes no arguments";cmd_car;;map)[ $# -eq 5 ]||fail_json "map wants LAT LON ZOOM WIDTH HEIGHT";cmd_map "$@";;*)usage >&2;fail_json "unknown command";;esac
+case "${command:-}" in configure)[ $# -eq 1 ]||fail_json "configure needs a VIN";cmd_configure "$1";;connect)[ $# -le 1 ]||fail_json "connect accepts at most one VIN";cmd_connect "${1:-}";;logout)[ $# -eq 0 ]||fail_json "logout takes no arguments";cmd_logout;;car)[ $# -eq 0 ]||fail_json "car takes no arguments";cmd_car;;climate-start)[ $# -ge 1 ]&&[ $# -le 2 ]||fail_json "climate-start needs a temperature";cmd_climate_start "$@";;charge-limit)[ $# -eq 1 ]||fail_json "charge-limit needs a percentage";cmd_charge_limit "$1";;climate-stop)send_command POST air-conditioning/stop "";;ventilation-start)send_command POST active-ventilation/start "";;ventilation-stop)send_command POST active-ventilation/stop "";;heating-stop)send_command POST auxiliary-heating/stop "";;charge-start)send_command POST charging/start "";;charge-stop)send_command POST charging/stop "";;map)[ $# -eq 5 ]||fail_json "map wants LAT LON ZOOM WIDTH HEIGHT";cmd_map "$@";;*)usage >&2;fail_json "unknown command";;esac

@@ -40,6 +40,28 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_command(self):
+        payload = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        route, _, path = self.path[1:].partition("/")
+        self.server.commands.append((self.command, path, payload, self.headers.get("Content-Type"),
+                                     self.headers.get("X-API-Key")))
+        status, body = {
+            "accepted": (202, b""),
+            "accepted-text": (202, b"not json"),
+            "busy": (429, b'{"type":"https://example.invalid/problems/vehicle-not-accepting-requests"}'),
+            "oversized": (202, b"x" * (2 * 1024 * 1024)),
+        }[route]
+        self.close_connection = True
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    do_POST = do_PUT = do_command
+
     def do_GET(self):
         self.close_connection = True
         route = self.path.split("?")[0].split("/")[1]
@@ -84,6 +106,7 @@ class TransferTests(unittest.TestCase):
     def setUpClass(cls):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         cls.server.daemon_threads = True
+        cls.server.commands = []
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = f"http://127.0.0.1:{cls.server.server_port}"
@@ -132,6 +155,24 @@ class TransferTests(unittest.TestCase):
                 self.assertFalse(self.helper("car", route=route)["ok"])
                 self.assertFalse(list((self.root / "cache").rglob("*.json")))
                 self.assertFalse(list((self.root / "cache").rglob("read.*")))
+
+    def test_commands_sent_once_with_expected_request(self):
+        vehicle = "api/v1/vehicles/TMBJB9NY5RF999999/"
+        for args, expected in (
+            (("climate-start", "21.5"), ("POST", vehicle + "air-conditioning/start",
+             '{"targetTemperature":{"value":21.5,"unit":"CELSIUS"}}', "application/json", "test-key")),
+            (("climate-stop",), ("POST", vehicle + "air-conditioning/stop", "", None, "test-key")),
+            (("charge-limit", "80"), ("PUT", vehicle + "charging/limit",
+             '{"targetStateOfChargeInPercent":80}', "application/json", "test-key")),
+        ):
+            with self.subTest(args=args):
+                self.server.commands.clear()
+                self.assertTrue(self.helper(*args, route="accepted")["ok"])
+                self.assertEqual(self.server.commands, [expected])
+        self.assertTrue(self.helper("climate-stop", route="accepted-text")["ok"])
+        self.assertEqual(self.helper("climate-stop", route="busy")["error"], "vehicle busy")
+        self.assertEqual(self.helper("climate-stop", route="oversized")["error"], "command not confirmed")
+        self.assertFalse(list((self.root / "cache").rglob("command.*")))
 
     def test_limits_exact_boundary_and_no_content_length(self):
         for route in ("oversized", "eof"):

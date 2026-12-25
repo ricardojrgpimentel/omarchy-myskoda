@@ -1,11 +1,13 @@
 # MySkoda for Omarchy
 
-A read-only Omarchy bar widget for vehicles available through the official
+An Omarchy bar widget for vehicles available through the official
 [MyŠkoda Public API](https://public.api.connect.skoda-auto.cz/docs). The bar
 shows a car icon and highlights it while charging. Click it for the last known
 location, address, battery or fuel level, remaining range, charging status,
 lock state, odometer, license plate, and any open doors, windows, boot, or
-bonnet.
+bonnet. Where the vehicle supports it, the panel can also start and stop the
+climate control at a chosen temperature, active ventilation, and charging, and
+set the charge limit.
 
 <img src="preview.png" alt="MySkoda vehicle panel in Omarchy, with location and license plate hidden" width="390">
 
@@ -128,7 +130,7 @@ to that tile provider, but not the car identity. The street address comes from
 MyŠkoda itself; the plugin does not send coordinates to a geocoder.
 
 Downloads are bounded while reading from curl, including responses without
-`Content-Length`: vehicle JSON is limited to 1 MiB, HTTP headers to 64 KiB,
+`Content-Length`: vehicle and command JSON is limited to 1 MiB, HTTP headers to 64 KiB,
 and each map tile to 512 KiB. Rejected downloads are discarded before writing
 response files or invoking `jq` or the image renderer. JSON must be a valid
 object; map images must be valid, noninterlaced 256×256 PNGs with bounded
@@ -140,8 +142,15 @@ are removed to make room, with cache updates locked across concurrent
 processes. Existing cached tiles are validated before reuse. Failed vehicle
 refreshes continue to use the last valid cached reading when available.
 
-The integration performs GET requests only. It contains no wake, lock/unlock,
-climate, horn, or charging controls. Unsupported vehicle data is tolerated so
+Automatic refreshes only read data. Remote commands are sent once, and only
+when you press a button in the panel or run the matching helper command. The
+panel shows only the controls the vehicle lists as supported. The API confirms
+that a command was accepted, not that the vehicle carried it out, so the panel
+reads the vehicle again after about 20 and 80 seconds. Commands and these reads
+count toward the rate limit. Starting auxiliary heating is left out because it
+needs your S-PIN. The public API has no lock, unlock, or horn commands.
+
+Unsupported vehicle data is tolerated so
 EV, hybrid, and combustion vehicles can show the data they provide.
 
 The official API currently documents a limit of 20 requests per hour per VIN,
@@ -164,14 +173,15 @@ git clone https://github.com/ricardojrgpimentel/omarchy-myskoda.git
 cd omarchy-myskoda
 tests/test.sh
 omarchy plugin validate .
-qmllint -I /usr/share/omarchy/shell Panel.qml MapView.qml
+qmllint -I /usr/share/omarchy/shell Panel.qml MapView.qml SkodaIcon.qml
 omarchy plugin add "$PWD" --enable
 ```
 
 The offline checks cover electric, hybrid, and combustion API fixtures,
-credential permissions, expired keys, rate limiting, and local sign-out.
-Local HTTP tests also cover oversized and malformed responses, chunked and
-EOF-delimited downloads, PNG validation, and concurrent cache eviction.
+credential permissions, remote command requests, expired keys, rate limiting,
+and local sign-out. Local HTTP tests also cover oversized and malformed
+responses, chunked and EOF-delimited downloads, PNG validation, and concurrent
+cache eviction.
 They do not contact a real vehicle. Live behavior depends on the vehicle and
 the data exposed by its MyŠkoda Public API key.
 

@@ -42,13 +42,48 @@
         "battery": {
           "remainingCruisingRangeInMeters": 312000,
           "stateOfChargeInPercent": 68
-        }
+        },
+        "plugConnectionState": "CONNECTED",
+        "plugLockState": "LOCKED"
       },
       "settings": {
         "targetStateOfChargeInPercent": 80
       },
       "carCapturedTimestamp": "2026-09-04T13:56:00Z"
-    }
+    },
+    "airConditioning": {
+      "state": "HEATING",
+      "targetTemperature": {
+        "value": 21.5,
+        "unit": "CELSIUS"
+      },
+      "estimatedReachOfTargetTemperatureAt": "2026-09-04T14:10:00Z",
+      "windowHeating": {
+        "enabled": true,
+        "front": "ON",
+        "rear": "OFF"
+      }
+    },
+    "activeVentilation": {
+      "state": "UNSUPPORTED"
+    },
+    "operations": [
+      {
+        "name": "startAirConditioning",
+        "vehicleDependentParameters": [],
+        "requiresSpin": false
+      },
+      {
+        "name": "stopAirConditioning",
+        "vehicleDependentParameters": [],
+        "requiresSpin": false
+      },
+      {
+        "name": "setChargingLimit",
+        "vehicleDependentParameters": [],
+        "requiresSpin": false
+      }
+    ]
   },
   "errors": [
     {
