@@ -29,5 +29,21 @@
   "bonnet": "CLOSED",
   "open": [],
   "odometer_km": 18432,
-  "partial_errors": []
+  "partial_errors": [],
+  "plug": "CONNECTED",
+  "plug_lock": "LOCKED",
+  "charge_type": "AC",
+  "climate_state": "OFF",
+  "climate_on": false,
+  "climate_target": 21.0,
+  "climate_unit": "CELSIUS",
+  "window_heating": [],
+  "moving": false,
+  "operations": [
+    "startCharging",
+    "stopCharging",
+    "setChargingLimit",
+    "startAirConditioning",
+    "stopAirConditioning"
+  ]
 }

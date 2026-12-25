@@ -61,6 +61,39 @@ stored=$(XDG_CONFIG_HOME="$test_dir/config" XDG_CACHE_HOME="$test_dir/cache" \
 jq -e '.ok == true and .vin == "TMBJB9NY5RF999999" and .license_plate == "00-AA-00"' \
   <<<"$stored" >/dev/null
 
+jq -e '
+  .climate_on == true and .climate_state == "HEATING" and .climate_target == 21.5
+  and .window_heating == ["front"] and .ventilation_state == null and .ventilation_on == false
+  and .heating_on == false and .plug == "CONNECTED" and .moving == false
+  and (.operations | index("startAirConditioning")) != null
+' <<<"$stored" >/dev/null
+
+# Remote commands are logged instead of sent when MYSKODA_COMMAND_LOG is set.
+send() {
+  XDG_CONFIG_HOME="$test_dir/config" XDG_CACHE_HOME="$test_dir/cache" \
+    MYSKODA_COMMAND_LOG="$test_dir/commands" "$helper" "$@"
+}
+send climate-start 21.5 | jq -e '.ok == true' >/dev/null
+send climate-stop | jq -e '.ok == true' >/dev/null
+send ventilation-start | jq -e '.ok == true' >/dev/null
+send charge-start | jq -e '.ok == true' >/dev/null
+send charge-stop | jq -e '.ok == true' >/dev/null
+send charge-limit 80 | jq -e '.ok == true' >/dev/null
+send climate-start 45 | jq -e '.error == "invalid temperature"' >/dev/null
+send climate-start '21,"x":1' | jq -e '.error == "invalid temperature"' >/dev/null
+send charge-limit 85 | jq -e '.error == "invalid charge limit"' >/dev/null
+diff "$test_dir/commands" - <<'EOF'
+POST air-conditioning/start {"targetTemperature":{"value":21.5,"unit":"CELSIUS"}}
+POST air-conditioning/stop
+POST active-ventilation/start
+POST charging/start
+POST charging/stop
+PUT charging/limit {"targetStateOfChargeInPercent":80}
+EOF
+MYSKODA_API_STATUS=422 send charge-start | jq -e '.ok == false and .error == "command not supported"' >/dev/null
+MYSKODA_API_STATUS=429 send charge-start | jq -e '.ok == false and .error == "rate limit reached"' >/dev/null
+MYSKODA_FIXTURE="$fixture" send climate-stop | jq -e '.simulated == true' >/dev/null
+
 limited=$(XDG_CONFIG_HOME="$test_dir/config" XDG_CACHE_HOME="$test_dir/cache" \
   MYSKODA_API_FIXTURE="$api_ev" MYSKODA_API_HEADERS_FIXTURE="$api_headers" MYSKODA_API_STATUS=429 \
   "$helper" car)

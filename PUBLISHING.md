@@ -17,7 +17,7 @@ Local release checks:
 ```sh
 tests/test.sh
 omarchy plugin validate .
-qmllint -I /usr/share/omarchy/shell Panel.qml MapView.qml
+qmllint -I /usr/share/omarchy/shell Panel.qml MapView.qml SkodaIcon.qml
 git diff --check
 ```
 
@@ -37,7 +37,7 @@ Open [Submit a plugin](https://github.com/omacom/omarchy-plugin-marketplace/issu
 
 **Maintainer notes:**
 
-MySkoda is an unofficial, read-only vehicle widget for the Omarchy Quattro
+MySkoda is an unofficial vehicle widget for the Omarchy Quattro
 bar. It displays vehicle location, range, battery or fuel level, charging,
 lock state, and odometer data from the official MyŠkoda Public API.
 
@@ -48,7 +48,8 @@ and the Omarchy Quattro shell. Users create their own API key in the
 MyŠkoda app. Credentials are stored locally with restrictive permissions;
 removal preserves account data unless the user explicitly deletes it.
 
-The helper sends GET requests only. Maps use cached OpenStreetMap tiles.
+Automatic refreshes send GET requests only. Climate, ventilation, and charging
+commands are sent only when the user presses a control. Maps use cached OpenStreetMap tiles.
 The source is MIT licensed; third-party credits are in NOTICE. The plugin
 is not affiliated with or endorsed by Škoda Auto.
 

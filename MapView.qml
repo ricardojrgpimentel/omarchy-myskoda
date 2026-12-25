@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import Qt5Compat.GraphicalEffects
 import qs.Commons
+import qs.Commons as Commons
 
 Item {
   id: root
@@ -9,8 +10,8 @@ Item {
   property var plan: null
   property bool lightMap: false
   property bool stale: false
-  property color foreground: Color.foreground
-  property color accent: Color.accent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
 
   readonly property bool ready:
